@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+### Added
+
+- `cmd+d` quits, like `q`, in terminals with the kitty keyboard protocol that pass it through
+
+### Changed
+
+- Go 1.27.4 and Charm v2: bubbletea 2.2.0, lipgloss 2.1.1 and bubbles 2.2.2 (`charm.land/*/v2`), x/ansi 0.12.0
+- Dashboard columns are aligned with space padding instead of cursor movement, which the v2 renderer drops
+- Dashboard emoji with a variation selector are replaced (⏱️ → ⏳, 🗓️ → 📅, ♻️ → 🔁, ⚠️ → ❗, ✈️ → 🛫). The v2 renderer counts those as 1 cell on terminals without grapheme width support, which shifted the row
+
+### Fixed
+
+- A terminal too short for the dashboard no longer cuts off its top rows. The "Updated" and status line "updated X ago" rows drop first, then rows are cut from the bottom
+
+## [0.2.31] - 2026-12-08
+
 ### Fixed
 
 - With Claude Code sessions on two accounts (e.g. Max5 and Ultra), `ccu statusline` data showed one account's stale 5-hour usage beside the other's weekly usage, and "updated X ago" gave the age of the account not in use (e.g. "4h ago" while working). Both windows now come from the one session with the most recent numbers, so an Ultra account in use shows weekly usage only

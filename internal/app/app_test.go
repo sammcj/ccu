@@ -5,10 +5,11 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/sammcj/ccu/internal/models"
 	"github.com/sammcj/ccu/internal/oauth"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // applyMsg delivers a message through Update and returns the resulting model value
@@ -126,7 +127,7 @@ func TestDataLoadedMsg_IdenticalEntriesSkipSessionRebuild(t *testing.T) {
 
 func TestAdvancedKeyToggles(t *testing.T) {
 	m := *NewModel(models.DefaultConfig())
-	press := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}}
+	press := tea.KeyPressMsg{Code: 'a', Text: "a"}
 
 	updated, cmd := m.Update(press)
 	assert.Nil(t, cmd, "toggling is a redraw, not a data load")
@@ -135,4 +136,43 @@ func TestAdvancedKeyToggles(t *testing.T) {
 
 	updated, _ = m.Update(press)
 	assert.False(t, updated.(AppModel).showAdvanced)
+}
+
+func TestQuitKeys(t *testing.T) {
+	for _, press := range []tea.KeyPressMsg{
+		{Code: 'q', Text: "q"},
+		{Code: 'c', Mod: tea.ModCtrl},
+		{Code: 'd', Mod: tea.ModSuper},
+	} {
+		t.Run(press.String(), func(t *testing.T) {
+			_, cmd := (*NewModel(models.DefaultConfig())).Update(press)
+			require.NotNil(t, cmd)
+			assert.IsType(t, tea.QuitMsg{}, cmd())
+		})
+	}
+}
+
+// Bubble Tea v2 reports the space bar as "space", not " "
+func TestSpaceKeyRefreshes(t *testing.T) {
+	m := *NewModel(models.DefaultConfig())
+	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
+	assert.NotNil(t, cmd, "space starts a data load")
+}
+
+func TestKeepTopRows(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		height  int
+		want    string
+	}{
+		{"unknown height", "a\nb\nc", 0, "a\nb\nc"},
+		{"fits", "a\nb\nc", 3, "a\nb\nc"},
+		{"too tall cuts the bottom", "a\nb\nc", 2, "a\nb"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, keepTopRows(tt.content, tt.height))
+		})
+	}
 }

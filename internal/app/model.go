@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/charmbracelet/bubbles/spinner"
+	"charm.land/bubbles/v2/spinner"
 	"github.com/sammcj/ccu/internal/api"
 	"github.com/sammcj/ccu/internal/models"
 	"github.com/sammcj/ccu/internal/oauth"
@@ -60,8 +60,7 @@ type AppModel struct {
 
 // NewModel creates a new application model
 func NewModel(config *models.Config) *AppModel {
-	s := spinner.New()
-	s.Spinner = spinner.Dot
+	s := spinner.New(spinner.WithSpinner(spinner.Dot))
 
 	oauthAvailable := !config.NoOAuth && oauth.IsAvailable()
 

@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/sammcj/ccu/internal/api"
 	"github.com/sammcj/ccu/internal/app"
 	"github.com/sammcj/ccu/internal/config"
@@ -104,11 +104,8 @@ func main() {
 	}
 
 	// Create Bubbletea program
-	p := tea.NewProgram(
-		model,
-		tea.WithAltScreen(),   // Use alternate screen buffer
-		tea.WithReportFocus(), // Get focus/blur events (triggers refresh on terminal focus)
-	)
+	// Alternate screen and focus reporting are set on the view in AppModel.View
+	p := tea.NewProgram(model)
 
 	// Listen for SIGCONT (process resumed after suspension/sleep) and inject
 	// a resume message into the Bubbletea program to force a data refresh
@@ -121,7 +118,9 @@ func main() {
 	}()
 
 	// Run the program
-	if _, err := p.Run(); err != nil {
+	// SIGINT delivered as a signal (e.g. stdin isn't a TTY) ends Run with
+	// ErrInterrupted before the model sees it: treat it as a normal quit
+	if _, err := p.Run(); err != nil && !errors.Is(err, tea.ErrInterrupted) {
 		shutdownAPI()
 		fmt.Fprintf(os.Stderr, "Error running application: %v\n", err)
 		os.Exit(1)

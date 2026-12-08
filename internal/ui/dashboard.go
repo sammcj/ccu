@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/sammcj/ccu/internal/analysis"
 	"github.com/sammcj/ccu/internal/models"
@@ -15,8 +15,7 @@ import (
 	"github.com/sammcj/ccu/internal/pricing"
 )
 
-// Column positions (1-based) for ANSI cursor positioning
-// Using escape sequence \x1b[<n>G to move cursor to absolute column n
+// Column positions (1-based) where each formatRow column starts
 const (
 	colPosLabel  = 5  // Column where label starts (after emoji)
 	colPosBar    = 27 // Column where progress bar starts
@@ -24,20 +23,28 @@ const (
 	colPosSuffix = 86 // Column where suffix starts
 )
 
-// formatRow creates a consistently formatted progress bar row.
-// Uses ANSI escape sequences to position cursor at fixed columns,
-// ensuring alignment regardless of how the terminal renders emoji widths.
+// formatRow creates a consistently formatted progress bar row, padding each
+// column with spaces to its start position. Bubble Tea's cell renderer drops
+// cursor movement sequences, so padding is the only way to align columns.
+// Row emoji must be 2 cells wide in every width method: emoji presentation
+// characters with no variation selector (U+FE0F), which the renderer counts
+// as 1 cell where the terminal lacks grapheme width support (mode 2027).
+// A column that overruns the next start keeps a one-space gap.
 func formatRow(emoji, label, bar, value, suffix string) string {
-	// \x1b[2K clears the entire line first (prevents ghost characters from previous frames)
-	// \x1b[nG moves cursor to column n (1-based)
 	var b strings.Builder
-	b.WriteString("\x1b[2K") // Clear entire line first
+	padTo := func(col int) {
+		b.WriteString(strings.Repeat(" ", max(col-1-ansi.StringWidth(b.String()), 1)))
+	}
 	b.WriteString(emoji)
-	fmt.Fprintf(&b, "\x1b[%dG%s", colPosLabel, label)
-	fmt.Fprintf(&b, "\x1b[%dG%s", colPosBar, bar)
-	fmt.Fprintf(&b, "\x1b[%dG%s", colPosValue, value)
+	padTo(colPosLabel)
+	b.WriteString(label)
+	padTo(colPosBar)
+	b.WriteString(bar)
+	padTo(colPosValue)
+	b.WriteString(value)
 	if suffix != "" {
-		fmt.Fprintf(&b, "\x1b[%dG%s", colPosSuffix, suffix)
+		padTo(colPosSuffix)
+		b.WriteString(suffix)
 	}
 	return b.String()
 }
@@ -75,6 +82,7 @@ type DashboardData struct {
 	OAuthUnavailableReason string           // Reason OAuth is unavailable (for fallback display)
 	UsageSourceNote        string           // Set when OAuthData isn't live, e.g. its source and age
 	Width                  int              // Terminal width in columns; 0 disables line clipping
+	Height                 int              // Rows available; 0 disables fitting to height
 	Advanced               bool             // Show detail toggled by the 'a' key, e.g. the 1H cache cost comparison
 }
 
@@ -86,6 +94,8 @@ func RenderDashboard(data DashboardData) string {
 
 	now := time.Now()
 	var output []string
+	// Rows dropped first, bottom up, when the terminal is too short
+	optional := map[int]bool{}
 
 	const barWidth = 45
 
@@ -135,6 +145,7 @@ func RenderDashboard(data DashboardData) string {
 		}
 		if data.UsageSourceNote != "" {
 			dimStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#666666"))
+			optional[len(output)] = true
 			output = append(output, dimStyle.Render("  ("+data.UsageSourceNote+")"))
 		}
 	} else {
@@ -142,11 +153,14 @@ func RenderDashboard(data DashboardData) string {
 		output = append(output, renderSessionFallback(activityRow, data.CurrentSession, now, data.OAuthUnavailableReason, !data.Limits.NoSessionLimit)...)
 	}
 
+	optional[len(output)] = true
 	output = append(output, "") // Blank line before prediction
 
 	// Prediction -- OAuth-only
 	if data.OAuthData != nil {
-		output = append(output, renderPredictionWithOAuth(data.OAuthData, data.CurrentSession, now, data.Config.ShowWeekly))
+		prediction, onlyUpdated := renderPredictionWithOAuth(data.OAuthData, data.CurrentSession, now, data.Config.ShowWeekly)
+		optional[len(output)] = onlyUpdated
+		output = append(output, prediction)
 	}
 
 	// Limit warnings -- OAuth-only
@@ -164,33 +178,41 @@ func RenderDashboard(data DashboardData) string {
 	for i, line := range output {
 		output[i] = clipRow(line, data.Width)
 	}
-	return strings.Join(output, "\n")
+	return strings.Join(dropOptionalRows(output, optional, data.Height), "\n")
 }
 
-// suffixJump is the cursor move formatRow emits before the suffix column.
-var suffixJump = fmt.Sprintf("\x1b[%dG", colPosSuffix)
-
-// clipRow keeps a rendered line within the terminal width. A line that wraps
-// pushes every row below it down one, and the line-based repaint then leaves
-// the previous frame's rows on screen as ghosts.
-//
-// formatRow lines position their columns with absolute cursor jumps, so their
-// printable width understates their on-screen width. The suffix is the only
-// column of unbounded length (model distribution, reset times), and it starts
-// at a known column, so it is clipped to the room left after that column.
-// Other lines are clipped by printable width. Width 0 means unknown: no clip.
-func clipRow(line string, width int) string {
-	if width <= 0 {
-		return line
+// dropOptionalRows removes optional rows, bottom up, until the rows fit in
+// height. Bubbletea keeps the last rows of a view taller than the terminal, so
+// an overflow would otherwise cut the top rows. Height 0 means unknown.
+func dropOptionalRows(rows []string, optional map[int]bool, height int) []string {
+	if height <= 0 {
+		return rows
 	}
-	if head, suffix, ok := strings.Cut(line, suffixJump); ok {
-		room := width - colPosSuffix + 1
-		if room <= 0 {
-			return head
+	count := 0
+	for _, row := range rows {
+		count += strings.Count(row, "\n") + 1
+	}
+	for i := len(rows) - 1; i >= 0 && count > height; i-- {
+		if optional[i] {
+			count -= strings.Count(rows[i], "\n") + 1
+			rows = slices.Delete(rows, i, i+1)
 		}
-		return head + suffixJump + ansi.Truncate(suffix, room, "…")
 	}
-	return ansi.Truncate(line, width, "…")
+	return rows
+}
+
+// clipRow keeps each line of a rendered row within the terminal width,
+// marking the cut with "…". The renderer would otherwise cut the line at the
+// edge with no marker. Width 0 means unknown: no clip.
+func clipRow(row string, width int) string {
+	if width <= 0 {
+		return row
+	}
+	lines := strings.Split(row, "\n")
+	for i, line := range lines {
+		lines[i] = ansi.Truncate(line, width, "…")
+	}
+	return strings.Join(lines, "\n")
 }
 
 // renderEstimatedPricingNotice warns when a session used a model CCU has no
@@ -210,11 +232,11 @@ func renderEstimatedPricingNotice(sessions []models.SessionBlock) string {
 	for _, e := range pricing.EstimatedModels(used) {
 		if e.Family == "" {
 			lines = append(lines, fmt.Sprintf(
-				"⚠️  No published pricing for %s - its costs are estimates.", e.Model))
+				"❗ No published pricing for %s - its costs are estimates.", e.Model))
 			continue
 		}
 		lines = append(lines, fmt.Sprintf(
-			"⚠️  No published pricing for %s - using current %s family rates.",
+			"❗ No published pricing for %s - using current %s family rates.",
 			e.Model, familyLabel(e.Family)))
 	}
 	if len(lines) == 0 {
@@ -507,7 +529,7 @@ func renderSessionFallback(activityRow string, session *models.SessionBlock, now
 	// Time before reset (still computable from JSONL session blocks)
 	remaining := session.RemainingDuration(now)
 	if showReset && remaining > 0 {
-		lines = append(lines, formatRow("⏱️", "Time before reset:",
+		lines = append(lines, formatRow("⏳", "Time before reset:",
 			whiteStyle.Render(fmt.Sprintf("%.1f hours remaining", remaining.Hours())), "", ""))
 	} else if session.EndTime.Before(now) {
 		lines = append(lines, dimStyle.Render("  (session data is from a previous session - run Claude Code to refresh)"))
@@ -528,7 +550,7 @@ func renderSessionFallback(activityRow string, session *models.SessionBlock, now
 func weeklyUsageRow(label string, percent float64, suffix string, barWidth int) string {
 	style := GetPercentageStyle(percent)
 	return formatRow(
-		"🗓️",
+		"📅",
 		label,
 		style.Render(renderBar(percent, barWidth)),
 		style.Render(fmt.Sprintf("%.1f%%", percent)),
@@ -639,11 +661,11 @@ func renderSessionMetricsFromOAuth(oauthData *oauth.UsageData, sessionDistributi
 	timeStyle := GetTimeRemainingStyle(remainingPercent)
 
 	timeLine := formatRow(
-		"⏱️",
+		"⏳",
 		"Session - Reset:",
 		timeStyle.Render(timeBar),
 		timeStyle.Render(fmt.Sprintf("%.1f%%", remainingPercent)),
-		timeStyle.Render(fmt.Sprintf("⏱️ Remaining: %.1f / %.1f hours", remaining, totalSessionDuration.Hours())),
+		timeStyle.Render(fmt.Sprintf("⏳ Remaining: %.1f / %.1f hours", remaining, totalSessionDuration.Hours())),
 	)
 	lines = append(lines, timeLine)
 
@@ -651,7 +673,7 @@ func renderSessionMetricsFromOAuth(oauthData *oauth.UsageData, sessionDistributi
 }
 
 // renderPredictionWithOAuth renders prediction combining OAuth reset time with JSONL burn rate
-func renderPredictionWithOAuth(oauthData *oauth.UsageData, session *models.SessionBlock, now time.Time, showWeekly bool) string {
+func renderPredictionWithOAuth(oauthData *oauth.UsageData, session *models.SessionBlock, now time.Time, showWeekly bool) (line string, onlyUpdated bool) {
 	// Utilisation with the session-rollover staleness clamp applied
 	utilisationPercent, resetTime, _ := oauthData.EffectiveFiveHour(now)
 
@@ -736,7 +758,7 @@ func renderPredictionWithOAuth(oauthData *oauth.UsageData, session *models.Sessi
 	reminder := ""
 	timeUntilReset := resetTime.Sub(now)
 	if timeUntilReset > 0 && timeUntilReset < time.Hour && utilisationPercent < 75 {
-		reminder = " | " + pinkStyle.Render("✈️  Unused session utilisation expiring soon")
+		reminder = " | " + pinkStyle.Render("🛫 Unused session utilisation expiring soon")
 	}
 
 	// Build "Updated:" timestamp
@@ -751,9 +773,9 @@ func renderPredictionWithOAuth(oauthData *oauth.UsageData, session *models.Sessi
 	if !hasPrediction && reminder == "" {
 		if updatedStr != "" {
 			// Strip leading " | " from updatedStr when it's the only content
-			return "🔮 " + updatedStr[3:]
+			return "🔮 " + updatedStr[3:], true
 		}
-		return ""
+		return "", true
 	}
 
 	var parts strings.Builder
@@ -764,7 +786,7 @@ func renderPredictionWithOAuth(oauthData *oauth.UsageData, session *models.Sessi
 	parts.WriteString(weeklyPart)
 	parts.WriteString(reminder)
 	parts.WriteString(updatedStr)
-	return parts.String()
+	return parts.String(), false
 }
 
 // weeklyPredictionPart formats one weekly limit's prediction as a " | [...]"
@@ -826,7 +848,7 @@ func renderCacheHitRateLine(label string, rate float64, barWidth int, suffix str
 	style := GetCacheHitRateStyle(rate)
 
 	return formatRow(
-		"♻️",
+		"🔁",
 		label,
 		style.Render(renderBar(rate, barWidth)),
 		style.Render(fmt.Sprintf("%.1f%%", rate)),
@@ -895,7 +917,7 @@ func renderOAuthLimitWarning(oauthData *oauth.UsageData, now time.Time) string {
 		warningText := fmt.Sprintf("🚨 CRITICAL: Session usage at %.1f%%!", percent)
 		return CriticalStyle.Render(warningText)
 	} else if percent > 85 {
-		warningText := fmt.Sprintf("⚠️  WARNING: Session usage at %.1f%%", percent)
+		warningText := fmt.Sprintf("❗ WARNING: Session usage at %.1f%%", percent)
 		return WarningStyle.Render(warningText)
 	}
 

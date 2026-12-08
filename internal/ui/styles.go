@@ -1,9 +1,10 @@
 package ui
 
 import (
+	"image/color"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 )
 
 // ============================================================================
@@ -170,7 +171,7 @@ var (
 )
 
 // GetPercentageColour returns the colour for percentage text (green to red)
-func GetPercentageColour(percent float64) lipgloss.Color {
+func GetPercentageColour(percent float64) color.Color {
 	switch {
 	case percent >= 100:
 		return ColorPercent100 // Bright red at 100%+
@@ -209,7 +210,7 @@ func GetPercentageStyle(percent float64) lipgloss.Style {
 //	>= 90%: yellow  (mild concern)
 //	>= 85%: orange  (caching degraded)
 //	<  85%: red     (poor caching — investigate)
-func GetCacheHitRateColour(percent float64) lipgloss.Color {
+func GetCacheHitRateColour(percent float64) color.Color {
 	switch {
 	case percent >= 93:
 		return ColorSuccess // Bright green
@@ -229,7 +230,7 @@ func GetCacheHitRateStyle(percent float64) lipgloss.Style {
 
 // GetTimeRemainingColour returns the colour for time remaining bars (gold → green)
 // High percentage (lots of time) = gold/yellow, low percentage (approaching reset) = green
-func GetTimeRemainingColour(percent float64) lipgloss.Color {
+func GetTimeRemainingColour(percent float64) color.Color {
 	switch {
 	case percent >= 90:
 		return ColorTimeRemaining90
@@ -261,7 +262,7 @@ func GetTimeRemainingStyle(percent float64) lipgloss.Style {
 
 // GetModelColour returns the colour for a model name, falling back to a neutral
 // off-white for models CCU doesn't know about yet.
-func GetModelColour(modelName string) lipgloss.Color {
+func GetModelColour(modelName string) color.Color {
 	lowerModel := strings.ToLower(modelName)
 	switch {
 	case strings.Contains(lowerModel, "fable"):

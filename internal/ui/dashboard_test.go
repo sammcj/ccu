@@ -2,11 +2,14 @@ package ui
 
 import (
 	"fmt"
+	"image/color"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/sammcj/ccu/internal/analysis"
 	"github.com/sammcj/ccu/internal/models"
@@ -15,29 +18,61 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// textAt returns the plain text of line from the 1-based display column col.
+func textAt(line string, col int) string {
+	return ansi.TruncateLeft(ansi.Strip(line), col-1, "")
+}
+
+func TestFormatRowColumns(t *testing.T) {
+	row := formatRow("💸", "Session - Usage:", "[bar]", "9.0%", "[Opus 5: 92.5%]")
+
+	assert.NotContains(t, row, "\x1b[", "the cell renderer drops cursor movement, so rows must be plain padding")
+	assert.True(t, strings.HasPrefix(textAt(row, colPosLabel), "Session - Usage:"))
+	assert.True(t, strings.HasPrefix(textAt(row, colPosBar), "[bar]"))
+	assert.True(t, strings.HasPrefix(textAt(row, colPosValue), "9.0%"))
+	assert.Equal(t, "[Opus 5: 92.5%]", textAt(row, colPosSuffix))
+
+	t.Run("styled columns align by printable width", func(t *testing.T) {
+		styled := formatRow("🔥", "Burn:", lipgloss.NewStyle().Foreground(ColorDanger).Render("[bar]"), "1/min", "")
+		assert.True(t, strings.HasPrefix(textAt(styled, colPosValue), "1/min"))
+	})
+
+	t.Run("overlong label keeps a gap", func(t *testing.T) {
+		long := formatRow("💸", strings.Repeat("x", 30), "[bar]", "1", "")
+		assert.Contains(t, ansi.Strip(long), strings.Repeat("x", 30)+" [bar]")
+	})
+}
+
+// Dashboard emoji must not carry a variation selector: the cell renderer
+// counts those as 1 cell where the terminal draws 2, which shifts the row.
+// Scans the package source so rarely rendered rows are covered too.
+func TestDashboardEmojiHaveNoVariationSelector(t *testing.T) {
+	variationSelector := string(rune(0xFE0F))
+	files, err := filepath.Glob("*.go")
+	require.NoError(t, err)
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(name)
+		require.NoError(t, err)
+		assert.NotContains(t, string(src), variationSelector, name)
+	}
+}
+
 func TestClipRow(t *testing.T) {
-	longSuffix := "[Opus 5: 92.5%, Fable 5.1: 7.2%, Sonnet 5: 0.3%]"
-	row := formatRow("💸", "Session - Usage:", "[bar]", "9.0%", longSuffix)
+	row := formatRow("💸", "Session - Usage:", "[bar]", "9.0%", "[Opus 5: 92.5%, Fable 5.1: 7.2%, Sonnet 5: 0.3%]")
 
 	t.Run("width 0 leaves the line alone", func(t *testing.T) {
 		assert.Equal(t, row, clipRow(row, 0))
 	})
 
-	t.Run("suffix is clipped to the room after its column", func(t *testing.T) {
+	t.Run("long rows clipped by printable width", func(t *testing.T) {
 		width := colPosSuffix - 1 + 20
 		got := clipRow(row, width)
-
-		_, suffix, ok := strings.Cut(got, suffixJump)
-		require.True(t, ok, "suffix jump must be preserved")
-		assert.Equal(t, 20, ansi.StringWidth(suffix))
-		assert.True(t, strings.HasSuffix(suffix, "…"))
-		assert.True(t, strings.HasPrefix(got, "\x1b[2K💸"), "columns before the suffix are untouched")
-	})
-
-	t.Run("suffix dropped when its column is off screen", func(t *testing.T) {
-		got := clipRow(row, colPosSuffix-5)
-		assert.NotContains(t, got, suffixJump)
-		assert.Contains(t, got, "9.0%")
+		assert.Equal(t, width, ansi.StringWidth(got))
+		assert.True(t, strings.HasSuffix(got, "…"))
+		assert.Equal(t, ansi.Strip(row)[:colPosSuffix-1], ansi.Strip(got)[:colPosSuffix-1], "columns before the suffix are untouched")
 	})
 
 	t.Run("plain lines clipped by printable width", func(t *testing.T) {
@@ -48,6 +83,11 @@ func TestClipRow(t *testing.T) {
 
 	t.Run("short lines are untouched", func(t *testing.T) {
 		assert.Equal(t, row, clipRow(row, 200))
+	})
+
+	t.Run("each line of a multi-line row is clipped on its own", func(t *testing.T) {
+		assert.Equal(t, "abcdef\nghijkl", clipRow("abcdef\nghijkl", 8))
+		assert.Equal(t, "abcd…\nghij…", clipRow("abcdef\nghijkl", 5))
 	})
 }
 
@@ -116,28 +156,26 @@ func TestBurnRateRowsClipIndependently(t *testing.T) {
 
 func TestSessionActivityUsesRowColumns(t *testing.T) {
 	session := &models.SessionBlock{CostUSD: 9.35, MessageCount: 72}
-	labelJump := fmt.Sprintf("\x1b[%dG", colPosLabel)
-	barJump := fmt.Sprintf("\x1b[%dG", colPosBar)
 
 	got := renderSessionActivity(session, "Session", "[Opus 5.5: 100.0%]")
 
-	assert.True(t, strings.HasPrefix(got, "\x1b[2K💸"+labelJump+"Session:"), "emoji and label start where other rows do")
-	assert.Contains(t, got, barJump)
-	assert.Contains(t, got, suffixJump+"[Opus 5.5: 100.0%]")
+	assert.True(t, strings.HasPrefix(ansi.Strip(got), "💸"))
+	assert.True(t, strings.HasPrefix(textAt(got, colPosLabel), "Session:"), "label starts where other rows do")
+	assert.Equal(t, "[Opus 5.5: 100.0%]", textAt(got, colPosSuffix))
 	assert.Contains(t, ansi.Strip(got), "$9.35 | 72 messages")
 
-	assert.NotContains(t, renderSessionActivity(session, "Session", ""), suffixJump, "no distribution, no suffix column")
+	assert.NotContains(t, ansi.Strip(renderSessionActivity(session, "Session", "")), "[", "no distribution, no suffix column")
 }
 
 func TestSessionFallbackResetRowUsesRowColumns(t *testing.T) {
 	now := time.Now()
 	session := &models.SessionBlock{EndTime: now.Add(2 * time.Hour)}
-	labelJump := fmt.Sprintf("\x1b[%dG", colPosLabel)
 
 	lines := renderSessionFallback("", session, now, "", true)
 
 	require.GreaterOrEqual(t, len(lines), 2)
-	assert.True(t, strings.HasPrefix(lines[1], "\x1b[2K⏱️"+labelJump+"Time before reset:"))
+	assert.True(t, strings.HasPrefix(ansi.Strip(lines[1]), "⏳"))
+	assert.True(t, strings.HasPrefix(textAt(lines[1], colPosLabel), "Time before reset:"))
 	assert.Contains(t, ansi.Strip(lines[1]), "2.0 hours remaining")
 }
 
@@ -334,7 +372,7 @@ func TestPredictionAfterSessionReset(t *testing.T) {
 
 	session := &models.SessionBlock{IsActive: true}
 
-	result := renderPredictionWithOAuth(oauthData, session, now, false)
+	result, _ := renderPredictionWithOAuth(oauthData, session, now, false)
 
 	// Session start: 14:00 - 5h = 09:00. Elapsed: 3h = 180min.
 	// Rate: 60%/180min = 0.333%/min. Remaining: 40%.
@@ -360,7 +398,7 @@ func TestPredictionNotShownWhenFarAfterReset(t *testing.T) {
 
 	session := &models.SessionBlock{IsActive: true}
 
-	result := renderPredictionWithOAuth(oauthData, session, now, false)
+	result, _ := renderPredictionWithOAuth(oauthData, session, now, false)
 
 	// Low usage rate = depletion far after reset. Should not show session prediction or "after reset".
 	assert.NotContains(t, result, "Session limit:")
@@ -390,7 +428,7 @@ func TestWeeklyPredictionAfterReset(t *testing.T) {
 
 	session := &models.SessionBlock{IsActive: true}
 
-	result := renderPredictionWithOAuth(oauthData, session, now, true)
+	result, _ := renderPredictionWithOAuth(oauthData, session, now, true)
 
 	assert.Contains(t, result, "after reset", "should show weekly near-miss after reset")
 	assert.Contains(t, result, "Weekly limit:", "should contain weekly limit label")
@@ -421,7 +459,7 @@ func TestWeeklyPredictionPerModelLimit(t *testing.T) {
 	}
 
 	session := &models.SessionBlock{IsActive: true}
-	result := renderPredictionWithOAuth(oauthData, session, now, true)
+	result, _ := renderPredictionWithOAuth(oauthData, session, now, true)
 
 	assert.Contains(t, result, "Weekly Fable limit:", "should predict the Fable weekly limit")
 	assert.NotContains(t, result, "Weekly limit:", "healthy All Models bucket should stay quiet")
@@ -449,7 +487,7 @@ func TestWeeklyPredictionPerModelLimitQuietWhenSafe(t *testing.T) {
 		},
 	}
 
-	result := renderPredictionWithOAuth(oauthData, &models.SessionBlock{IsActive: true}, now, true)
+	result, _ := renderPredictionWithOAuth(oauthData, &models.SessionBlock{IsActive: true}, now, true)
 
 	assert.NotContains(t, result, "Fable", "safe per-model limit should not appear")
 }
@@ -473,7 +511,7 @@ func TestWeeklyPredictionDateFormat(t *testing.T) {
 
 	session := &models.SessionBlock{IsActive: true}
 
-	result := renderPredictionWithOAuth(oauthData, session, now, true)
+	result, _ := renderPredictionWithOAuth(oauthData, session, now, true)
 
 	// Should contain ordinal day format (e.g. "8th" or "9th" depending on exact calculation)
 	assert.Contains(t, result, "Weekly limit:", "should contain weekly limit label")
@@ -555,7 +593,7 @@ func TestSessionCache1hString(t *testing.T) {
 func TestCacheEfficiencyStyle(t *testing.T) {
 	tests := []struct {
 		percent float64
-		want    lipgloss.Color
+		want    color.Color
 	}{
 		{9.1, ColorSuccess},
 		{0, ColorSuccess},
@@ -683,6 +721,47 @@ func TestUsageSourceNoteRendersWithPlanUsage(t *testing.T) {
 
 	live := ansi.Strip(RenderDashboard(DashboardData{Config: models.DefaultConfig(), CurrentSession: session, OAuthData: usage}))
 	assert.NotContains(t, live, "status line")
+}
+
+// A terminal too short for the dashboard drops the "updated" lines before any
+// usage row, and never the top rows.
+func TestRenderDashboardFitsHeight(t *testing.T) {
+	now := time.Now().UTC()
+	usage := &oauth.UsageData{FetchedAt: now}
+	usage.FiveHour = &oauth.UsageWindow{}
+	usage.FiveHour.ResetsAt = now.Add(2 * time.Hour).Format(time.RFC3339)
+	usage.FiveHour.Utilisation = 10
+	usage.SevenDay.ResetsAt = now.Add(4 * 24 * time.Hour).Format(time.RFC3339)
+	usage.SevenDay.Utilisation = 8
+	session := &models.SessionBlock{IsActive: true, StartTime: now.Add(-time.Hour), EndTime: now.Add(4 * time.Hour)}
+
+	render := func(height int, note string) []string {
+		out := ansi.Strip(RenderDashboard(DashboardData{
+			Config:          models.DefaultConfig(),
+			CurrentSession:  session,
+			OAuthData:       usage,
+			UsageSourceNote: note,
+			Height:          height,
+		}))
+		return strings.Split(out, "\n")
+	}
+
+	for _, note := range []string{"", "from Claude Code status line, updated 3m ago"} {
+		full := render(0, note)
+		require.Contains(t, strings.ToLower(strings.Join(full, "\n")), "updated", "fixture must show an updated line")
+
+		short := render(len(full)-1, note)
+		assert.Len(t, short, len(full)-1)
+		assert.Equal(t, full[:len(full)-1], short, "only the bottom updated row goes")
+
+		// Every optional row gone: the usage rows still all show
+		shorter := render(len(full)-3, note)
+		assert.Equal(t, full[0], shorter[0], "top row kept")
+		assert.NotContains(t, strings.ToLower(strings.Join(shorter, "\n")), "updated")
+		assert.Contains(t, strings.Join(shorter, "\n"), "Session - Reset:")
+
+		assert.Equal(t, full, render(len(full), note), "no change when it fits")
+	}
 }
 
 func TestRenderWeeklyUsageFromOAuth_ScopedLimits(t *testing.T) {

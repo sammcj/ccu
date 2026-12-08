@@ -8,10 +8,11 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/spinner"
-	tea "github.com/charmbracelet/bubbletea"
+	"charm.land/bubbles/v2/spinner"
+	tea "charm.land/bubbletea/v2"
 	"github.com/sammcj/ccu/internal/analysis"
 	"github.com/sammcj/ccu/internal/api"
 	"github.com/sammcj/ccu/internal/data"
@@ -76,7 +77,6 @@ type dataLoadedMsg struct {
 	statuslineData     *oauth.UsageData
 	generation         uint64 // Load generation at dispatch - stale results are dropped
 }
-type clearScreenMsg struct{}
 
 // Init initialises the application
 func (m AppModel) Init() tea.Cmd {
@@ -91,14 +91,16 @@ func (m AppModel) Init() tea.Cmd {
 func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		switch msg.String() {
-		case "ctrl+c", "q":
+		case "ctrl+c", "q", "super+d":
+			// super is Cmd on macOS. Only kitty keyboard protocol terminals
+			// report it, and only when Cmd+D isn't bound in the terminal.
 			return m, tea.Quit
 		case "a":
 			m.showAdvanced = !m.showAdvanced
 			return m, nil
-		case " ", "r":
+		case "space", "r":
 			// Manual refresh with rate limiting
 			allowed, waitDuration := m.CheckManualRefreshRateLimit()
 			if !allowed {
@@ -113,22 +115,9 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, loadDataCmdWithModel(m.config, &m)
 		}
 
-	case tea.InterruptMsg:
-		// Fires when SIGINT reaches bubbletea via signal rather than as a raw
-		// byte (e.g. when stdin isn't a TTY). Exits cleanly instead of letting
-		// bubbletea return ErrInterrupted from Run().
-		return m, tea.Quit
-
 	case tea.WindowSizeMsg:
+		// The renderer clears and repaints on resize itself
 		m.SetDimensions(msg.Width, msg.Height)
-		// Trigger a screen clear and redraw after resize to prevent stale content
-		return m, tea.Batch(
-			tea.ClearScreen,
-			func() tea.Msg { return clearScreenMsg{} },
-		)
-
-	case clearScreenMsg:
-		// After clearing, just return to trigger a redraw
 		return m, nil
 
 	case tea.FocusMsg:
@@ -270,8 +259,16 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// View renders the application
-func (m AppModel) View() string {
+// View renders the application in the alternate screen, with focus reporting
+// on so a refocused terminal triggers a refresh.
+func (m AppModel) View() tea.View {
+	v := tea.NewView(m.render())
+	v.AltScreen = true
+	v.ReportFocus = true
+	return v
+}
+
+func (m AppModel) render() string {
 	if m.HasError() {
 		return ui.DangerStyle.Render(fmt.Sprintf("Error: %v\n\nPress q to quit", m.GetError()))
 	}
@@ -282,6 +279,12 @@ func (m AppModel) View() string {
 
 	if !m.HasData() {
 		return ui.WarningStyle.Render("No usage data found.\n\nPress q to quit")
+	}
+
+	warning := m.GetRateLimitWarning()
+	height := m.height
+	if warning != "" && height > 0 {
+		height = max(height-1, 1)
 	}
 
 	var content string
@@ -303,17 +306,32 @@ func (m AppModel) View() string {
 			OAuthUnavailableReason: m.getOAuthUnavailableReason(),
 			UsageSourceNote:        m.usageSourceNote(time.Now()),
 			Width:                  m.width,
+			Height:                 height,
 			Advanced:               m.showAdvanced,
 		}
 		content = ui.RenderDashboard(data)
 	}
 
 	// Append rate limit warning if active
-	if warning := m.GetRateLimitWarning(); warning != "" {
+	if warning != "" {
 		content += "\n" + ui.WarningStyle.Render("  "+warning)
 	}
 
-	return content
+	return keepTopRows(content, m.height)
+}
+
+// keepTopRows cuts a view taller than the terminal from the bottom. Bubbletea
+// keeps the last rows instead, which hides the top of the dashboard.
+// Height 0 means unknown.
+func keepTopRows(content string, height int) string {
+	if height <= 0 {
+		return content
+	}
+	rows := strings.SplitN(content, "\n", height+1)
+	if len(rows) <= height {
+		return content
+	}
+	return strings.Join(rows[:height], "\n")
 }
 
 // loadDataCmd loads usage data in the background

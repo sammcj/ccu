@@ -24,7 +24,7 @@ install: build ## Build and copy ccu to $GOPATH/bin
 	cp bin/ccu "$${GOPATH:-$$HOME/go}/bin/ccu"
 
 modernise: ## Apply Go modernize fixes
-	go run golang.org/x/tools/gopls/internal/analysis/modernize/cmd/modernize@latest -fix -test ./...
+	go run golang.org/x/tools/go/analysis/passes/modernize/cmd/modernize@latest -fix -test ./...
 
 # Freeze CHANGELOG [Unreleased] under a version heading. Git tags stay the source
 # of truth (this project auto-bumps tags in CI), so only the changelog is stamped.
