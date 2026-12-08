@@ -93,9 +93,7 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyPressMsg:
 		switch msg.String() {
-		case "ctrl+c", "q", "super+d":
-			// super is Cmd on macOS. Only kitty keyboard protocol terminals
-			// report it, and only when Cmd+D isn't bound in the terminal.
+		case "ctrl+c", "ctrl+d", "q":
 			return m, tea.Quit
 		case "a":
 			m.showAdvanced = !m.showAdvanced

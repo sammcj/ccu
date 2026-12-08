@@ -90,7 +90,7 @@ ccu -hours=48      # Last 48 hours
 
 - `a` - Toggle advanced detail: the 1H cache cost comparison on the `Session - Cache Hit` row (`Last 5h - Cache Hit` on Ultra)
 - `r` or space - Refresh now
-- `q`, `ctrl+c` or `cmd+d` - Quit (`cmd+d` needs a terminal with the kitty keyboard protocol that doesn't bind it itself)
+- `q`, `ctrl+c` or `ctrl+d` - Quit
 - `-help` - Show help message
 - `-version` - Show version information
 

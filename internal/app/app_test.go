@@ -142,7 +142,7 @@ func TestQuitKeys(t *testing.T) {
 	for _, press := range []tea.KeyPressMsg{
 		{Code: 'q', Text: "q"},
 		{Code: 'c', Mod: tea.ModCtrl},
-		{Code: 'd', Mod: tea.ModSuper},
+		{Code: 'd', Mod: tea.ModCtrl},
 	} {
 		t.Run(press.String(), func(t *testing.T) {
 			_, cmd := (*NewModel(models.DefaultConfig())).Update(press)

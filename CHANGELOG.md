@@ -6,7 +6,7 @@
 
 ### Added
 
-- `cmd+d` quits, like `q`, in terminals with the kitty keyboard protocol that pass it through
+- `ctrl+d` quits, like `q`
 
 ### Changed
 
