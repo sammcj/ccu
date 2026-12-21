@@ -69,8 +69,8 @@ var ModelFamilies = []string{"fable", "mythos", "opus", "sonnet", "haiku"}
 var latestFamilyVersion = map[string]string{
 	"fable":  "5-2",
 	"mythos": "5-2",
-	"opus":   "5-5",
-	"sonnet": "5-5",
+	"opus":   "5-6",
+	"sonnet": "5-6",
 	"haiku":  "5-5",
 }
 

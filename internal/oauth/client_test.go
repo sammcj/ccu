@@ -100,16 +100,19 @@ func TestFetchUsage(t *testing.T) {
 
 	// Verify we got valid data
 	assert.NotNil(t, usage)
-	assert.GreaterOrEqual(t, usage.FiveHour.Utilisation, 0.0)
-	assert.LessOrEqual(t, usage.FiveHour.Utilisation, 100.0)
-	assert.NotEmpty(t, usage.FiveHour.ResetsAt)
+	// Ultra accounts have no 5-hour window
+	if usage.HasSessionLimit() {
+		assert.GreaterOrEqual(t, usage.FiveHour.Utilisation, 0.0)
+		assert.LessOrEqual(t, usage.FiveHour.Utilisation, 100.0)
+		assert.NotEmpty(t, usage.FiveHour.ResetsAt)
 
-	// Verify reset time is parseable
-	resetTime, err := ParseResetTime(usage.FiveHour.ResetsAt)
-	assert.NoError(t, err)
-	assert.True(t, resetTime.After(time.Now().Add(-24*time.Hour)))
+		// Verify reset time is parseable
+		resetTime, err := ParseResetTime(usage.FiveHour.ResetsAt)
+		assert.NoError(t, err)
+		assert.True(t, resetTime.After(time.Now().Add(-24*time.Hour)))
 
-	t.Logf("5-hour utilisation: %.1f%%", usage.FiveHour.Utilisation)
+		t.Logf("5-hour utilisation: %.1f%%", usage.FiveHour.Utilisation)
+	}
 	t.Logf("7-day utilisation: %.1f%%", usage.SevenDay.Utilisation)
 
 	if usage.SevenDaySonnet != nil {

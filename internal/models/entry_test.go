@@ -93,8 +93,8 @@ func TestNormaliseModelName(t *testing.T) {
 		// Unversioned family names resolve to that family's newest release.
 		// Claude Code writes these into some JSONL entries; resolving them to an
 		// older generation would price current usage at a retired model's rate.
-		{"opus", "claude-opus-5-5"},
-		{"sonnet", "claude-sonnet-5-5"},
+		{"opus", "claude-opus-5-6"},
+		{"sonnet", "claude-sonnet-5-6"},
 		{"haiku", "claude-haiku-5-5"},
 		{"fable", "claude-fable-5-2"},
 		{"mythos", "claude-mythos-5-2"},

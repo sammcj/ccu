@@ -41,12 +41,13 @@ type fileCacheEntry struct {
 // window. When nothing changed at all, the previous merged slice is returned
 // unchanged - internal/app relies on slice identity to skip recomputation.
 type loadCache struct {
-	mu          sync.Mutex
-	hoursBack   int
-	fingerprint uint64
-	valid       bool
-	files       map[string]fileCacheEntry
-	merged      []models.UsageEntry
+	mu              sync.Mutex
+	hoursBack       int
+	fingerprint     uint64
+	ratesGeneration uint64 // pricing rates the cached entries were costed at
+	valid           bool
+	files           map[string]fileCacheEntry
+	merged          []models.UsageEntry
 }
 
 var globalLoadCache loadCache
@@ -243,13 +244,17 @@ func LoadUsageData(dataPath string, hoursBack int) ([]models.UsageEntry, error) 
 	// Fast path: same window, no file changed. Return the previous merged
 	// slice itself (not a copy) - internal/app compares slice identity to skip
 	// session recomputation, so the backing array must be pointer-identical.
-	if c.valid && c.hoursBack == hoursBack && c.fingerprint == fingerprint {
+	// Read before parsing: rates that change mid-load trigger a reparse next tick
+	ratesGeneration := pricing.RatesGeneration()
+	sameRates := c.ratesGeneration == ratesGeneration
+	if c.valid && sameRates && c.hoursBack == hoursBack && c.fingerprint == fingerprint {
 		return c.merged, nil
 	}
 
 	// An hoursBack change can move the cutoff backwards, and per-file entries
 	// were parse-time filtered against the old cutoff, so none can be reused.
-	if c.files == nil || c.hoursBack != hoursBack {
+	// Entries also carry costs computed at parse time, so new rates drop them.
+	if c.files == nil || c.hoursBack != hoursBack || !sameRates {
 		c.files = make(map[string]fileCacheEntry)
 	}
 
@@ -319,6 +324,7 @@ func LoadUsageData(dataPath string, hoursBack int) ([]models.UsageEntry, error) 
 	c.files = next
 	c.hoursBack = hoursBack
 	c.fingerprint = fingerprint
+	c.ratesGeneration = ratesGeneration
 	c.merged = merged
 	c.valid = !retryNeeded
 

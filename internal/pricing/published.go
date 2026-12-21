@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -27,6 +28,9 @@ const publishedURL = "https://platform.claude.com/docs/en/about-claude/pricing.m
 const (
 	publishedTTL     = 24 * time.Hour
 	publishedTimeout = 5 * time.Second
+	// publishedRetry is how long a running process waits before fetching again
+	// for a model that is missing or whose rate is stale
+	publishedRetry   = time.Hour
 	maxPublishedSize = 2 << 20
 )
 
@@ -52,16 +56,29 @@ type publishedRates struct {
 	// fetchMu serialises the network fetch; mu guards the fields below and is
 	// never held across the fetch, so the UI's lookups of already-known models
 	// don't wait on a slow request.
-	fetchMu   sync.Mutex
-	mu        sync.Mutex
-	enabled   bool
-	url       string
-	cachePath string
-	fetched   bool // network fetch attempted this process
-	fetchedAt time.Time
-	rates     map[string]Pricing
-	released  []string
-	onRates   func(released []string) // told the released models whenever rates load
+	fetchMu     sync.Mutex
+	mu          sync.Mutex
+	enabled     bool
+	url         string
+	cachePath   string
+	attemptedAt time.Time // last network fetch attempt by this process
+	fetchedAt   time.Time
+	rates       map[string]Pricing
+	released    []string
+	generation  uint64                  // bumped when a fetch changes rates
+	onRates     func(released []string) // told the released models whenever rates load
+}
+
+// RatesGeneration changes whenever a fetch brings in different rates, so callers
+// holding computed costs know to recalculate them.
+func RatesGeneration() uint64 {
+	return published.currentGeneration()
+}
+
+func (p *publishedRates) currentGeneration() uint64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.generation
 }
 
 // publishedPage is what the pricing page yields: rates for every listed model,
@@ -88,9 +105,10 @@ func (p *publishedRates) enable(url, cachePath string, onRates func([]string)) {
 }
 
 // lookup returns the published rate for a normalised model name. A fresh disk
-// cache that has the model answers without a request. Otherwise the page is
-// fetched at most once per process, so a model Anthropic hasn't published yet
-// doesn't cost a request on every lookup.
+// cache that has the model answers without a request. Otherwise the first miss
+// waits for a fetch. Later misses answer at once and refetch in the background
+// at most every publishedRetry, so a long-running dashboard picks up new
+// releases without a request on every lookup.
 func (p *publishedRates) lookup(model string) (Pricing, bool) {
 	if rate, ok, settled := p.cached(model); settled {
 		return rate, ok
@@ -116,7 +134,7 @@ func (p *publishedRates) refreshIfStale() {
 	p.fetchMu.Lock()
 	defer p.fetchMu.Unlock()
 	p.mu.Lock()
-	stale := p.enabled && !p.fetched && time.Since(p.fetchedAt) >= publishedTTL
+	stale := p.enabled && p.attemptedAt.IsZero() && time.Since(p.fetchedAt) >= publishedTTL
 	p.mu.Unlock()
 	if stale {
 		p.fetch()
@@ -129,10 +147,13 @@ func (p *publishedRates) fetch() {
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.fetched = true
+	p.attemptedAt = time.Now()
 	if err != nil {
 		log.Printf("pricing: fetching published rates: %v", err)
 		return
+	}
+	if !reflect.DeepEqual(page.Rates, p.rates) {
+		p.generation++
 	}
 	p.setRates(page, time.Now())
 	p.writeCache()
@@ -140,7 +161,8 @@ func (p *publishedRates) fetch() {
 
 // cached answers from memory or the disk cache. settled is false when the
 // answer could improve with a fetch: the model is missing or its rate is stale,
-// and this process hasn't fetched yet.
+// and this process hasn't fetched yet. If it has, but not within publishedRetry,
+// cached starts a background refetch.
 func (p *publishedRates) cached(model string) (rate Pricing, ok, settled bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -149,7 +171,18 @@ func (p *publishedRates) cached(model string) (rate Pricing, ok, settled bool) {
 	}
 	rate, ok = p.rates[model]
 	fresh := ok && time.Since(p.fetchedAt) < publishedTTL
-	return rate, ok, fresh || p.fetched
+	if fresh || p.attemptedAt.IsZero() {
+		return rate, ok, fresh
+	}
+	if time.Since(p.attemptedAt) >= publishedRetry {
+		p.attemptedAt = time.Now() // claimed here so concurrent misses start one refetch
+		go func() {
+			p.fetchMu.Lock()
+			defer p.fetchMu.Unlock()
+			p.fetch()
+		}()
+	}
+	return rate, ok, true
 }
 
 func (p *publishedRates) readCache() {
@@ -223,7 +256,7 @@ func fetchPublished(url string) (publishedPage, error) {
 
 // dollarPattern only accepts per-million-token rates; a cell in any other unit
 // drops the row rather than caching a wrong rate as exact.
-var dollarPattern = regexp.MustCompile(`^\$([0-9]+(?:\.[0-9]+)?)\s*/\s*MTok\b`)
+var dollarPattern = regexp.MustCompile(`^\$([0-9]+(?:\.[0-9]+)?)\s*(?:USD\s*)?/\s*MTok\b`)
 
 // parsePublished reads the model pricing table from the pricing page markdown,
 // keyed by normalised model name. Columns are found by header text so a new

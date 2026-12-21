@@ -6,6 +6,17 @@
 
 ### Added
 
+- Pricing for Opus 5.6 ($4 input, $20 output, $0.20 cache reads per million tokens, 2x fast mode) and Sonnet 5.6 ($2 input, $10 output, $0.10 cache reads). Unversioned `opus` / `sonnet` names and unknown versions now use these rates
+
+### Fixed
+
+- A dashboard left running showed "No published pricing" for a model released after it started, because it fetched Anthropic's pricing page only once. It now checks again hourly while a model is missing, and recalculates costs when the rates change
+- Fast mode premiums are read from the pricing page again. Its fast mode table changed to `$8 USD / MTok`, which wasn't recognised
+
+## [0.3.1] - 2026-12-22
+
+### Added
+
 - `ctrl+d` quits, like `q`
 
 ### Changed

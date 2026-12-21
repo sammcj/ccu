@@ -327,6 +327,18 @@ func TestLookupFallbackLadder(t *testing.T) {
 			wantSource: SourceExact,
 		},
 		{
+			name:       "opus 5.6 has its own entry",
+			model:      "claude-opus-5-6",
+			want:       Pricing{Input: 4.00, Output: 20.00, CacheCreation: 5.00, CacheRead: 0.20, FastMultiplier: 2},
+			wantSource: SourceExact,
+		},
+		{
+			name:       "sonnet 5.6 has its own entry",
+			model:      "claude-sonnet-5-6",
+			want:       Pricing{Input: 2.00, Output: 10.00, CacheCreation: 2.50, CacheRead: 0.10},
+			wantSource: SourceExact,
+		},
+		{
 			// An unreleased Opus version must cost Opus rates, not Sonnet rates.
 			name:       "unreleased opus version falls back to the opus family rate",
 			model:      "claude-opus-6",

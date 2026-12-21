@@ -223,6 +223,7 @@ func resetLoadCache() {
 	defer globalLoadCache.mu.Unlock()
 	globalLoadCache.hoursBack = 0
 	globalLoadCache.fingerprint = 0
+	globalLoadCache.ratesGeneration = 0
 	globalLoadCache.valid = false
 	globalLoadCache.files = nil
 	globalLoadCache.merged = nil
@@ -246,6 +247,30 @@ func TestLoadUsageData(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, second, len(first))
 		assert.True(t, &first[0] == &second[0], "expected pointer-identical backing array on cache hit")
+	})
+
+	t.Run("changed pricing rates invalidate", func(t *testing.T) {
+		resetLoadCache()
+		dir := t.TempDir()
+		writeJSONL(t, dir, "a.jsonl",
+			entryLine(now.Add(-10*time.Minute), "msg_1", "req_1", 10, 5),
+		)
+
+		first, err := LoadUsageData(dir, 24)
+		require.NoError(t, err)
+		require.Len(t, first, 1)
+
+		// Stand in for entries costed before a pricing fetch changed the rates
+		globalLoadCache.ratesGeneration++
+		for path, ce := range globalLoadCache.files {
+			ce.entries[0].CostUSD = 99
+			globalLoadCache.files[path] = ce
+		}
+
+		second, err := LoadUsageData(dir, 24)
+		require.NoError(t, err)
+		require.Len(t, second, 1)
+		assert.InDelta(t, first[0].CostUSD, second[0].CostUSD, 1e-12)
 	})
 
 	t.Run("touching a file invalidates", func(t *testing.T) {

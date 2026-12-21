@@ -84,6 +84,14 @@ var ModelPricing = map[string]Pricing{
 		CacheCreation: 12.50,
 		CacheRead:     1.00,
 	},
+	// Same rates as Opus 5.5
+	"claude-opus-5-6": {
+		Input:          4.00,
+		Output:         20.00,
+		CacheCreation:  5.00,
+		CacheRead:      0.20,
+		FastMultiplier: 2,
+	},
 	"claude-opus-5-5": {
 		Input:          4.00,
 		Output:         20.00,
@@ -123,7 +131,13 @@ var ModelPricing = map[string]Pricing{
 		CacheCreation: 6.25,
 		CacheRead:     0.50,
 	},
-	// Cache reads are 0.05x input on Sonnet 5.5, half the usual 0.1x
+	// Cache reads are 0.05x input on Sonnet 5.6 and 5.5, half the usual 0.1x
+	"claude-sonnet-5-6": {
+		Input:         2.00,
+		Output:        10.00,
+		CacheCreation: 2.50,
+		CacheRead:     0.10,
+	},
 	"claude-sonnet-5-5": {
 		Input:         2.00,
 		Output:        10.00,
@@ -221,8 +235,8 @@ var ModelPricing = map[string]Pricing{
 var FamilyPricing = map[string]Pricing{
 	"fable":  ModelPricing["claude-fable-5-2"],
 	"mythos": ModelPricing["claude-mythos-5-2"],
-	"opus":   ModelPricing["claude-opus-5-5"],
-	"sonnet": ModelPricing["claude-sonnet-5-5"],
+	"opus":   ModelPricing["claude-opus-5-6"],
+	"sonnet": ModelPricing["claude-sonnet-5-6"],
 	"haiku":  ModelPricing["claude-haiku-5-5"],
 }
 

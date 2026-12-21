@@ -43,7 +43,7 @@ Footnotes follow.
 
 | Model | Input | Output |
 | ----- | ----- | ------ |
-| Claude Opus 5.5 | $8 / MTok | $40 / MTok |
+| Claude Opus 5.5 | $8 USD / MTok | $40 USD / MTok |
 | Claude Opus 6 / Claude Opus 4 | $6 / MTok | $30 / MTok |
 | Claude Fable 5.1 | $15 / MTok | $60 / MTok |
 | Claude Opus 9 | $2 / MTok | $2 / MTok |
@@ -221,7 +221,60 @@ func TestPublishedLookup(t *testing.T) {
 		assert.EqualValues(t, 1, hits.Load())
 	})
 
-	t.Run("unpublished model fetches at most once per process", func(t *testing.T) {
+	t.Run("long-running process picks up a model published after its first fetch", func(t *testing.T) {
+		var body atomic.Value
+		body.Store(strings.ReplaceAll(pageFixture, "Claude Opus 6", "Claude Opus 5"))
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(body.Load().(string)))
+		}))
+		t.Cleanup(srv.Close)
+		p := newPublished(srv.URL, filepath.Join(t.TempDir(), "pricing.json"))
+		_, ok := p.lookup("claude-opus-6")
+		require.False(t, ok)
+		generation := p.currentGeneration()
+
+		body.Store(pageFixture)
+		p.mu.Lock()
+		p.attemptedAt = time.Now().Add(-2 * publishedRetry)
+		p.mu.Unlock()
+
+		assert.Eventually(t, func() bool {
+			_, ok := p.lookup("claude-opus-6")
+			return ok
+		}, 5*time.Second, 5*time.Millisecond)
+		assert.Greater(t, p.currentGeneration(), generation, "costs computed from the old rates must be recalculated")
+	})
+
+	t.Run("refetch runs in the background, once per retry interval", func(t *testing.T) {
+		release := make(chan struct{})
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if hits.Add(1) > 1 {
+				<-release
+			}
+			_, _ = w.Write([]byte(pageFixture))
+		}))
+		t.Cleanup(srv.Close)
+		p := newPublished(srv.URL, filepath.Join(t.TempDir(), "pricing.json"))
+		p.lookup("claude-opus-9")
+		generation := p.currentGeneration()
+		p.mu.Lock()
+		p.attemptedAt = time.Now().Add(-2 * publishedRetry)
+		p.mu.Unlock()
+
+		for range 3 {
+			_, ok := p.lookup("claude-opus-9") // would hang here if it waited on the fetch
+			assert.False(t, ok)
+		}
+		close(release)
+		assert.Eventually(t, func() bool { return hits.Load() == 2 }, 5*time.Second, 5*time.Millisecond)
+		p.fetchMu.Lock() // wait out the refetch so it can't write to a removed temp dir
+		defer p.fetchMu.Unlock()
+		assert.EqualValues(t, 2, hits.Load())
+		assert.Equal(t, generation, p.currentGeneration(), "unchanged rates don't trigger a recalculation")
+	})
+
+	t.Run("unpublished model does not fetch again within the retry interval", func(t *testing.T) {
 		srv, hits := pageServer(t)
 		p := newPublished(srv.URL, filepath.Join(t.TempDir(), "pricing.json"))
 
